@@ -11,8 +11,8 @@ use {
     solana_transaction::versioned::VersionedTransaction,
 };
 use scholarfi_school_leaderboard::{
-    self, GlobalConfig, ProcessedAchievement, SchoolBoard, CONFIG_SEED, PROCESSED_SEED,
-    SCHOOL_SEED,
+    self, GlobalConfig, ProcessedAchievement, SchoolBoard, StudentScore, CONFIG_SEED,
+    PROCESSED_SEED, SCHOOL_SEED, STUDENT_SEED,
 };
 
 fn setup() -> (LiteSVM, Keypair, Pubkey) {
@@ -65,6 +65,13 @@ fn processed_pda(program_id: Pubkey, submission_hash: &[u8; 32]) -> (Pubkey, u8)
     Pubkey::find_program_address(&[PROCESSED_SEED, submission_hash.as_ref()], &program_id)
 }
 
+fn student_score_pda(program_id: Pubkey, school_board: Pubkey, student: Pubkey) -> (Pubkey, u8) {
+    Pubkey::find_program_address(
+        &[STUDENT_SEED, school_board.as_ref(), student.as_ref()],
+        &program_id,
+    )
+}
+
 fn initialize(svm: &mut LiteSVM, payer: &Keypair, program_id: Pubkey) {
     let (global_config, _) = config_pda(program_id);
     let data = scholarfi_school_leaderboard::instruction::Initialize {}.data();
@@ -111,21 +118,23 @@ fn record_score(
     let (global_config, _) = config_pda(program_id);
     let (school_board, _) = school_pda(program_id, institution_id);
     let (processed_achievement, _) = processed_pda(program_id, &submission_hash);
+    let (student_score, _) = student_score_pda(program_id, school_board, student);
     let data = scholarfi_school_leaderboard::instruction::RecordScore {
         submission_hash,
         points,
         student,
     }
     .data();
-    let accounts = scholarfi_school_leaderboard::accounts::RecordScore {
-        global_config,
-        school_board,
-        processed_achievement,
-        oracle: payer.pubkey(),
-        payer: payer.pubkey(),
-        system_program: system_program::ID,
-    }
-    .to_account_metas(None);
+    // Explicit metas: oracle + payer are the same keypair; keep both marked as signers.
+    let accounts = vec![
+        AccountMeta::new_readonly(global_config, false),
+        AccountMeta::new(school_board, false),
+        AccountMeta::new(processed_achievement, false),
+        AccountMeta::new(student_score, false),
+        AccountMeta::new_readonly(payer.pubkey(), true),
+        AccountMeta::new(payer.pubkey(), true),
+        AccountMeta::new_readonly(system_program::ID, false),
+    ];
     send_ix(svm, payer, program_id, data, accounts)
 }
 
@@ -189,6 +198,13 @@ fn test_happy_path_record_score() {
     assert_eq!(processed.student, student);
     assert_eq!(processed.points, 25);
     assert_eq!(processed.season_id, 1);
+
+    let (student_score_addr, _) = student_score_pda(program_id, school_board_pda, student);
+    let student_score: StudentScore = load_account(&svm, &student_score_addr);
+    assert_eq!(student_score.school, school_board_pda);
+    assert_eq!(student_score.student, student);
+    assert_eq!(student_score.points, 25);
+    assert_eq!(student_score.contribution_count, 1);
 }
 
 #[test]
@@ -221,6 +237,46 @@ fn test_duplicate_submission_hash_fails() {
         student,
     );
     assert!(err.is_err(), "duplicate submission_hash must fail");
+}
+
+#[test]
+fn test_student_score_accumulates_across_submissions() {
+    let (mut svm, payer, program_id) = setup();
+    let institution_id = 4u64;
+    let student = Keypair::new().pubkey();
+
+    initialize(&mut svm, &payer, program_id);
+    init_school(&mut svm, &payer, program_id, institution_id);
+    record_score(
+        &mut svm,
+        &payer,
+        program_id,
+        institution_id,
+        [40u8; 32],
+        10,
+        student,
+    )
+    .expect("first record_score");
+    record_score(
+        &mut svm,
+        &payer,
+        program_id,
+        institution_id,
+        [41u8; 32],
+        15,
+        student,
+    )
+    .expect("second record_score");
+
+    let (school_board_pda, _) = school_pda(program_id, institution_id);
+    let board: SchoolBoard = load_account(&svm, &school_board_pda);
+    assert_eq!(board.total_points, 25);
+    assert_eq!(board.achievement_count, 2);
+
+    let (student_score_addr, _) = student_score_pda(program_id, school_board_pda, student);
+    let student_score: StudentScore = load_account(&svm, &student_score_addr);
+    assert_eq!(student_score.points, 25);
+    assert_eq!(student_score.contribution_count, 2);
 }
 
 #[test]

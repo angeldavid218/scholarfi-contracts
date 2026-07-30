@@ -84,7 +84,7 @@ pub struct InitSchool<'info> {
 }
 
 #[derive(Accounts)]
-#[instruction(submission_hash: [u8; 32])]
+#[instruction(submission_hash: [u8; 32], points: u64, student: Pubkey)]
 pub struct RecordScore<'info> {
     #[account(
         seeds = [CONFIG_SEED],
@@ -105,6 +105,13 @@ pub struct RecordScore<'info> {
         bump
     )]
     pub processed_achievement: Account<'info, ProcessedAchievement>,
+    /// CHECK: PDA created on first score for this student; verified by seeds.
+    #[account(
+        mut,
+        seeds = [STUDENT_SEED, school_board.key().as_ref(), student.as_ref()],
+        bump
+    )]
+    pub student_score: UncheckedAccount<'info>,
     #[account(
         constraint = oracle.key() == global_config.oracle @ crate::error::ErrorCode::UnauthorizedOracle
     )]

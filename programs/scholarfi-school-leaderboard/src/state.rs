@@ -24,6 +24,17 @@ pub struct SchoolBoard {
     pub bump: u8,
 }
 
+/// Per-student aggregate under one school (outstanding-student ranking).
+#[account]
+#[derive(InitSpace)]
+pub struct StudentScore {
+    pub school: Pubkey,
+    pub student: Pubkey,
+    pub points: u64,
+    pub contribution_count: u64,
+    pub bump: u8,
+}
+
 /// Idempotency marker: one submission_hash → one score credit.
 #[account]
 #[derive(InitSpace)]
