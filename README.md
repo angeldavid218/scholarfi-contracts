@@ -10,6 +10,7 @@ Devnet POC that maintains school score PDAs only (no SAS / vault yet).
 |---------|-------|
 | `GlobalConfig` | `[b"config"]` |
 | `SchoolBoard` | `[b"school", institution_id.to_le_bytes()]` |
+| `StudentScore` | `[b"student", school_board, student]` |
 | `ProcessedAchievement` | `[b"processed", submission_hash]` |
 
 **Instructions:** `initialize`, `init_school`, `record_score`, `set_paused`
